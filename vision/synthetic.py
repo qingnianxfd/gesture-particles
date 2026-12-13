@@ -30,6 +30,17 @@ THUMB_FOLDED = (-100.0, 55.0, (37.5, 28.5, 19.5))
 
 CURL = {"PALM": 4.0, "FIST": 92.0, "POINT": 92.0, "NONE": 40.0}
 
+# 数字手势姿态：(伸直的四指, 拇指是否张开)
+# D3A 是"拇指 + 食指 + 中指"，D3B 是"食指 + 中指 + 无名指"，两种比 3 都得认
+DIGIT_POSES = {
+    "D0": (frozenset(), False),
+    "D1": (frozenset({"index"}), False),
+    "D2": (frozenset({"index", "middle"}), False),
+    "D3A": (frozenset({"index", "middle"}), True),
+    "D3B": (frozenset({"index", "middle", "ring"}), False),
+    "D5": (frozenset({"index", "middle", "ring", "pinky"}), True),
+}
+
 
 def _chain(base, angle_deg: float, lengths, curl_deg: float, curl_sign: float = 1.0):
     pts = [np.array(base, dtype=np.float32)]
@@ -50,20 +61,30 @@ def _foreshorten(lengths, curl_deg: float):
 def build_landmarks(gesture: str, width: int, height: int, scale: float = 1.15,
                     rotation: float = 0.0, offset=(0.0, 0.0), t: float = 0.0) -> np.ndarray:
     curl = CURL.get(gesture, CURL["NONE"])
+    digit_pose = DIGIT_POSES.get(gesture)
+    if digit_pose is not None:
+        extend, thumb_up = digit_pose
+        thumb_folded = not thumb_up
+        per_curl = {name: (4.0 if name in extend else 92.0) for name in MCP_ORDER}
+    else:
+        thumb_folded = gesture in ("FIST", "POINT")
+        per_curl = {
+            name: (4.0 if (gesture == "POINT" and name == "index") else curl)
+            for name in MCP_ORDER
+        }
     points: list[np.ndarray] = []
 
     # 0 手腕
     points.append(np.array(WRIST, dtype=np.float32))
 
     # 1-4 拇指
-    thumb_folded = gesture in ("FIST", "POINT")
     angle, curl_deg, lengths = THUMB_FOLDED if thumb_folded else THUMB_EXTENDED
     points.extend(_chain(THUMB_CMC, angle, lengths, curl_deg, 1.0))
 
     # 5-20 四指
     for name in MCP_ORDER:
         mcp, base_angle, lengths, sign = FINGER_DEF[name]
-        finger_curl = 4.0 if (gesture == "POINT" and name == "index") else curl
+        finger_curl = per_curl[name]
         points.extend(_chain(mcp, base_angle, _foreshorten(lengths, finger_curl), finger_curl, sign))
 
     pts = np.stack(points, axis=0)
@@ -83,13 +104,14 @@ def build_landmarks(gesture: str, width: int, height: int, scale: float = 1.15,
 
 
 class DemoDriver:
-    """演示序列：张手 → 指向 → 握拳 → 空，循环。"""
+    """演示序列：3 → 2 → 1 → 握拳，正好把圣诞树倒数演一遍（不接摄像头也能看效果）。"""
 
     SEQUENCE = (
-        ("PALM", 2.8),
-        ("POINT", 2.8),
-        ("FIST", 2.8),
-        ("NONE", 0.7),
+        ("D3A", 2.4),
+        ("D2", 2.4),
+        ("D1", 1.4),
+        ("D0", 2.4),
+        ("NONE", 0.8),
     )
 
     def __init__(self, width: int, height: int):
@@ -123,7 +145,7 @@ class DemoDriver:
             rotation = math.sin(self.t * 0.42) * 0.06
         if label == "POINT":
             offset = (sway + 30.0, math.sin(self.t * 0.9) * 24.0)
-        elif label == "FIST":
+        elif label == "FIST" or label == "D0":
             offset = (sway * 0.6, math.cos(self.t * 0.8) * 14.0)
         else:
             offset = (sway * 0.8, math.sin(self.t * 1.1) * 12.0)
