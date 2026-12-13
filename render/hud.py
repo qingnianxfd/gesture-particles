@@ -82,7 +82,7 @@ class Hud:
         for surf, pos in self._surfaces:
             screen.blit(surf, pos)
 
-        hint = "1 握拳  2 张手  3 指向  4 圣诞树  0 自动  C 摄像头  D 骨骼  H 面板  S 截图  F 全屏  ESC 退出"
+        hint = info.get("hint") or "1 握拳  2 张手  3 指向  4 圣诞树  0 自动  D 骨骼  H 面板  S 截图  F 全屏  ESC 退出"
         hint_surf = self.small.render(hint, True, (130, 165, 195))
         base_y = screen.get_height() - hint_surf.get_height() - 14
         screen.blit(hint_surf, (20, base_y))
