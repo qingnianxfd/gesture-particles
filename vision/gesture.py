@@ -2,7 +2,7 @@
 """手势几何分析 + 规则分类 + 投票防抖。
 
 思路：不算整图 CNN，直接从 21 个关键点算"手指伸直/弯曲"，
-再组合成握拳 / 张手 / 指向。好处是零训练、低延迟、可解释、好调参。
+再组合成握拳 / 张手 / 指向 / 数字。好处是零训练、低延迟、可解释、好调参。
 """
 from __future__ import annotations
 
@@ -60,6 +60,7 @@ class HandGeometry:
     palm_radius: float                          # 掌心尺度
     fingers: dict[str, bool] = field(default_factory=dict)   # 食指~小指是否伸直
     thumb_extended: bool = False
+    thumb_open_ratio: float = 0.0
     extended_count: int = 0
     up: np.ndarray = field(default_factory=lambda: np.array([0.0, -1.0]))
     right: np.ndarray = field(default_factory=lambda: np.array([1.0, 0.0]))
@@ -87,6 +88,8 @@ def analyze(landmarks: np.ndarray, angle_extended: float = 148.0,
     thumb_ang = angle_at(pts[THUMB_CMC], pts[THUMB_MCP], pts[THUMB_TIP])
     thumb_spread = float(np.linalg.norm(pts[THUMB_TIP] - pts[PINKY_MCP]) / palm_radius)
     thumb_extended = bool(thumb_ang > 135.0 and thumb_spread > thumb_min_ratio)
+    # 拇指是否"张在食指外侧"：比 3 时拇指会明显离开食指根，比 2 时拇指多半收在掌心侧
+    thumb_open_ratio = float(np.linalg.norm(pts[THUMB_TIP] - pts[INDEX_MCP]) / palm_radius)
 
     # 手部朝向：手腕 → 中指根 为"上"
     up = pts[MIDDLE_MCP] - wrist
@@ -104,6 +107,7 @@ def analyze(landmarks: np.ndarray, angle_extended: float = 148.0,
         palm_radius=palm_radius,
         fingers=fingers,
         thumb_extended=thumb_extended,
+        thumb_open_ratio=thumb_open_ratio,
         extended_count=sum(fingers.values()),
         up=up.astype(np.float32),
         right=right.astype(np.float32),
@@ -130,19 +134,44 @@ def classify(geo: HandGeometry) -> str:
     return GESTURE_NONE
 
 
-def digit_of(geo: HandGeometry | None, is_fist: bool = False) -> str:
-    """伸出四指的根数 → 数字手势。0=握拳，1/2/3 直接返回，5=张手。
+def digit_of(geo: HandGeometry | None, is_fist: bool = False,
+             thumb_open: float = 0.95) -> str:
+    """把它认成哪个数字手势：3 / 2 / 1 / 0（握拳），认不出来返回空串。
 
-    只看食指~小指，拇指随便（比"3"时拇指张不张都认），这样最宽容。
+    重点：比"3"有两种常见手法，都要能认
+      - 拇指 + 食指 + 中指（OK 手势的变体，亚洲最常用）→ 四指只伸 2 根，靠拇指区分
+      - 食指 + 中指 + 无名指（欧美常用）→ 四指伸 3 根
+    只数四指根数会把第一种判成 2，倒数就变成 2-2-1，所以必须把拇指算进来。
     """
     if geo is None:
         return ""
+    idx = geo.fingers["index"]
+    mid = geo.fingers["middle"]
+    ring = geo.fingers["ring"]
+    pinky = geo.fingers["pinky"]
     n = int(geo.extended_count)
-    if is_fist or n <= 0:
+    thumb = geo.thumb_open_ratio >= float(thumb_open)
+
+    if is_fist or n == 0:
         return "0"
-    if n >= 4:
-        return "5"
-    return str(n)
+    # 只伸食指 → 1（拇指张不张开都算）
+    if idx and not mid and not ring and not pinky:
+        return "1"
+    # 食指 + 中指：拇指张开 = 3，否则 = 2
+    if idx and mid and not ring and not pinky:
+        return "3" if thumb else "2"
+    # 食指 + 中指 + 无名指 → 3
+    if idx and mid and ring and not pinky:
+        return "3"
+    # 四指全伸：张手，不参与倒数
+    if idx and mid and ring and pinky:
+        return ""
+    # 少见的残缺姿势（比如小指、无名指伸出）按根数兜底
+    if n >= 3:
+        return "3"
+    if n == 2:
+        return "2"
+    return ""
 
 
 class GestureStabilizer:
