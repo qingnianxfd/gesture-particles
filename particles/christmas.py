@@ -442,7 +442,8 @@ class TreeSequence:
 
         elif self.state == ST_TREE:
             if self.timer >= self.tree_total:
-                self.cancel()
+                # 一轮演完自动回到"比 3"，方便连着再拍一遍
+                self.start()
 
     # ---------- 给渲染层 ----------
     def effects(self) -> list:
@@ -455,17 +456,8 @@ class TreeSequence:
 
     def overlays(self) -> list[tuple]:
         out: list[tuple] = list(self.tree.overlays())
-        # 等手势时给一个呼吸的引导环，不然数字消失后画面全黑，不知道要做什么
-        if self.state == ST_PROMPT:
-            cx = self._vw * 0.5
-            cy = self._vh * 0.40
-            r = min(self._vh * 0.26, 190.0)
-            pulse = 0.10 + 0.12 * (np.sin(self._clock * 2.6) * 0.5 + 0.5)
-            color = (255, 226, 168) if self.need > 0 else (255, 190, 140)
-            out.append(("ring", np.array([cx, cy], dtype=np.float32), r, color, pulse, 0))
-            out.append(("ring", np.array([cx, cy], dtype=np.float32), r * 0.62,
-                        color, pulse * 0.55, 0))
-        elif self.state == ST_BURST:
+        # 倒数阶段不画引导环：画面只留粒子数字，提示交给 HUD 文案
+        if self.state == ST_BURST:
             # 握拳瞬间整屏一闪，视觉上把数字吃掉、给树腾场
             k = max(0.0, 1.0 - self.timer / max(self.BURST_TIME, 1e-3))
             out.append(("disc", np.array([self._vw * 0.5, self._vh * 0.55], dtype=np.float32),
