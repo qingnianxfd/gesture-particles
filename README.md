@@ -4,6 +4,8 @@
 
 无需 GPU 也能跑（MediaPipe 后端）；有 NVIDIA 显卡时用 YOLO pose 后端，关键点更稳。
 
+**默认左右分屏**：左边是摄像头原画面，右边是粒子舞台，两边互不遮挡。想回到全屏叠加的旧观感，把 `layout.split` 设成 `false`。
+
 **默认只保留一套圣诞树演出：比 3 → 2 → 1 → 握拳。** 粒子依次拼出倒数数字，握拳瞬间白光炸开，长出会自转的圣诞树。早期做的漩涡 / 光环 / 光束三套常规特效收进了开关 `fx.classic`，默认关闭，画面里除了数字和树不会有别的东西。
 
 | 手势 | 画面 |
@@ -25,6 +27,7 @@
 - **向量化粒子引擎**：SoA 内存布局，运行时不分配对象，2000+ 粒子不掉帧
 - **持久发光层**：遮罩衰减做拖尾，无需保存历史帧
 - **摄像头自动探测**：枚举设备 × 三种后端，实测选帧率最高的组合，运行中可热切换
+- **左右分屏**：摄像头与粒子舞台各占一半，识别用同一张裁剪图，骨骼和画面里的手严丝合缝
 - **圣诞树演出**：纯粒子构成，绕轴 3D 旋转带景深，数值全部随窗口自适应
 
 ---
@@ -147,6 +150,11 @@ python main.py --record outputs/demo.mp4     # 录制视频
 所有可调参数集中在 `config.yaml`，改完重启生效。
 
 ```yaml
+layout:
+  split: true        # 左右分屏；false = 全屏叠加
+  camera_ratio: 0.5  # 摄像头占窗口宽度的比例
+  side: left         # left / right，摄像头放哪边
+
 camera:
   index: auto        # auto / 0 / 1 / 2
   backend: auto      # auto / dshow / msmf
@@ -295,6 +303,7 @@ gesture-particles/
 │   ├── camera_check.py          摄像头与识别链路自检
 │   ├── camera_probe.py          逐设备测真实帧率
 │   ├── showcase_christmas.py    离屏跑演出并存图
+│   ├── shot_split_tree.py       分屏构图检查
 │   ├── debug_digit.py           数字点阵采样检查
 │   ├── selftest.py              合成手验证分类器
 │   ├── bench_fade.py / bench_render.py  渲染基准
