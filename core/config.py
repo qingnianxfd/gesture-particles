@@ -16,6 +16,11 @@ DEFAULTS: dict[str, Any] = {
         "vsync": True,
         "title": "手势粒子 · Gesture Particles",
     },
+    "layout": {
+        "split": True,        # 左摄像头 / 右粒子舞台，互不重叠
+        "camera_ratio": 0.5,
+        "side": "left",
+    },
     "camera": {
         "index": "auto",
         "width": 1280,

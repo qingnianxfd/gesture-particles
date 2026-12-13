@@ -10,6 +10,11 @@ window:
   vsync: true
   title: "手势粒子 · Gesture Particles"
 
+layout:
+  split: true         # true=左边摄像头、右边粒子舞台，互不重叠；false=全屏叠加（旧版观感）
+  camera_ratio: 0.5   # 摄像头占窗口宽度的比例
+  side: left          # left / right，摄像头放哪边
+
 camera:
   index: auto         # auto=自动挑第一个可用摄像头；也可写死 0 / 1，运行时按 C 切换
   width: 1280
