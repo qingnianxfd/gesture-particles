@@ -72,32 +72,64 @@ class Renderer:
     def __init__(self, screen: pygame.Surface, cfg):
         self.screen = screen
         self.w, self.h = screen.get_size()
-        self.glow = pygame.Surface((self.w, self.h)).convert()
-        self.rings = pygame.Surface((self.w, self.h)).convert()
-        self.skel = pygame.Surface((self.w, self.h)).convert()
+
+        # 分屏：左边摄像头、右边粒子舞台，两边互不覆盖
+        self.split = bool(cfg.get("layout.split", True))
+        ratio = float(np.clip(cfg.get("layout.camera_ratio", 0.5), 0.2, 0.8))
+        side = str(cfg.get("layout.side", "left")).lower()
+        if self.split:
+            cam_w = int(self.w * ratio)
+            if side == "right":
+                self.cam_rect = pygame.Rect(self.w - cam_w, 0, cam_w, self.h)
+                self.stage_rect = pygame.Rect(0, 0, self.w - cam_w, self.h)
+            else:
+                self.cam_rect = pygame.Rect(0, 0, cam_w, self.h)
+                self.stage_rect = pygame.Rect(cam_w, 0, self.w - cam_w, self.h)
+        else:
+            self.cam_rect = pygame.Rect(0, 0, self.w, self.h)
+            self.stage_rect = pygame.Rect(0, 0, self.w, self.h)
+        self.stage_w, self.stage_h = self.stage_rect.size
+
+        self.glow = pygame.Surface((self.stage_w, self.stage_h)).convert()
+        self.rings = pygame.Surface((self.stage_w, self.stage_h)).convert()
+        self.skel = pygame.Surface((self.stage_w, self.stage_h)).convert()
         self.bank = SpriteBank(float(cfg.get("fx.scale", 1.0)))
         self.ring_bank = GlowSpriteBank("ring")
         self.glow_bank = GlowSpriteBank("disc")
         self.dim = float(cfg.get("camera.dim", 0.32))
         trail = float(cfg.get("fx.trail", 0.13))
         # 用黑色半透明遮罩做拖尾衰减：整屏 SUB 要 6ms，遮罩只要 0.9ms
-        self._fade_surface = pygame.Surface((self.w, self.h)).convert()
+        self._fade_surface = pygame.Surface((self.stage_w, self.stage_h)).convert()
         self._fade_surface.fill((0, 0, 0))
         self._fade_surface.set_alpha(int(np.clip(255 * trail * 2.2, 18, 130)))
         self.particle_count = 0
         self._bucket_edges = np.array(SIZE_BUCKETS, dtype=np.float32) * 0.8
         self._sprite_lut: list[tuple | None] = [None] * (len(SIZE_BUCKETS) * 4 * 16)
 
+    def stage_size(self) -> tuple[int, int]:
+        """粒子舞台的逻辑尺寸。手势坐标都换算到这个尺寸里。"""
+        return self.stage_w, self.stage_h
+
+    def camera_aspect(self) -> float:
+        """摄像头窗口的宽高比，主循环据此把画面裁成同比例，保证骨骼不歪。"""
+        cw, ch = self.cam_rect.size
+        return cw / max(1, ch)
+
     # ---------- 背景 ----------
     def draw_camera(self, frame_bgr: np.ndarray) -> None:
+        self.screen.fill((0, 0, 0))
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         if self.dim < 0.999:
             rgb = cv2.convertScaleAbs(rgb, alpha=self.dim, beta=0)
-        if rgb.shape[1] != self.w or rgb.shape[0] != self.h:
-            rgb = cv2.resize(rgb, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
+        cw, ch = self.cam_rect.size
+        if rgb.shape[1] != cw or rgb.shape[0] != ch:
+            rgb = cv2.resize(rgb, (cw, ch), interpolation=cv2.INTER_LINEAR)
         rgb = np.ascontiguousarray(rgb)
-        surf = pygame.image.frombuffer(rgb, (self.w, self.h), "RGB")
-        self.screen.blit(surf, (0, 0))
+        surf = pygame.image.frombuffer(rgb, (cw, ch), "RGB")
+        self.screen.blit(surf, self.cam_rect.topleft)
+        if self.split:
+            x = self.stage_rect.left
+            pygame.draw.line(self.screen, (16, 28, 42), (x, 0), (x, self.h), 2)
 
     # ---------- 粒子 ----------
     def draw_particles(self, rig, extra_effects=()) -> None:
@@ -189,7 +221,7 @@ class Renderer:
             drew = True
 
         if drew:
-            self.screen.blit(self.rings, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+            self.screen.blit(self.rings, self.stage_rect.topleft, special_flags=pygame.BLEND_RGB_ADD)
 
     # ---------- 骨骼 ----------
     def draw_skeleton(self, tracks) -> None:
@@ -204,8 +236,8 @@ class Renderer:
                 pygame.draw.circle(self.skel, (85, 190, 235), p, radius)
             drew = True
         if drew:
-            self.screen.blit(self.skel, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+            self.screen.blit(self.skel, self.stage_rect.topleft, special_flags=pygame.BLEND_RGB_ADD)
 
     # ---------- 收尾 ----------
     def compose_glow(self) -> None:
-        self.screen.blit(self.glow, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+        self.screen.blit(self.glow, self.stage_rect.topleft, special_flags=pygame.BLEND_RGB_ADD)
