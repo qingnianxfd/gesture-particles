@@ -30,9 +30,9 @@ from render.hud import Hud                              # noqa: E402
 from render.renderer import Renderer                    # noqa: E402
 from vision.detector import build_detector              # noqa: E402
 from vision.gesture import (GESTURE_FIST, GESTURE_LABEL_CN, GESTURE_NONE,  # noqa: E402
-                            digit_of)
-from vision.synthetic import DemoDriver                 # noqa: E402
-from vision.tracker import HandTracker                  # noqa: E402
+                            analyze, digit_of)
+from vision.synthetic import DemoDriver, build_landmarks  # noqa: E402
+from vision.tracker import HandTrack, HandTracker        # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -57,6 +57,53 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _focus_window() -> None:
+    """把窗口提到最前并抢焦点。
+
+    Windows 下从终端启动时，焦点常常还留在终端窗口上，
+    pygame 收不到任何 KEYDOWN，表现就是"按什么键都没反应"。
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        hwnd = pygame.display.get_wm_info().get("window")
+        if not hwnd:
+            return
+        user32 = ctypes.windll.user32
+        user32.ShowWindow(hwnd, 5)          # SW_SHOW
+        user32.SetForegroundWindow(hwnd)
+        user32.BringWindowToTop(hwnd)
+        ctypes.windll.kernel32.SetLastError(0)
+    except Exception:
+        pass
+
+
+def _virtual_track(gesture: str, width: int, height: int, t: float) -> HandTrack:
+    """画面里没有手时，造一只屏幕中央的虚拟手。
+
+    强制手势（按 1/2/3）原本只作用在已检测到的手上，
+    摄像头没画面 / 手不在框里时按了完全没反馈，看起来像按键坏了。
+    """
+    norm = build_landmarks(gesture, width, height)
+    pts = (norm[:, :2] * [width, height]).astype("float32")
+    return HandTrack(
+        tid=-1,
+        landmarks=pts,
+        confidence=1.0,
+        handedness="Right",
+        raw_gesture=gesture,
+        gesture=gesture,
+        prev_gesture=gesture,
+        geo=analyze(pts),
+        lost=0.0,
+        age=t,
+        entered=True,
+        visible=True,
+    )
+
+
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -76,6 +123,8 @@ def main() -> int:
     pygame.display.set_caption(title)
     flags = pygame.FULLSCREEN if args.fullscreen else 0
     screen = pygame.display.set_mode((width, height), flags)
+    _focus_window()
+    pygame.event.pump()
 
     renderer = Renderer(screen, cfg)
     hud = Hud(cfg)
@@ -170,6 +219,7 @@ def main() -> int:
     start_time = time.perf_counter()
     last_frame = None
     cached_hands: list = []
+    last_forced_seen: str | None = None
     detect_every = max(1, int(cfg.get("vision.detect_every", 1)))
 
     print("[keys] 1/2/3 强制手势  4 圣诞树  X 推进一格  0 取消  D 骨骼  H 面板  S 截图  F 全屏  ESC 退出")
@@ -182,35 +232,49 @@ def main() -> int:
         t += dt
         frame_count += 1
 
+        notice = ""
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
             elif event.type == pygame.KEYDOWN:
-                if event.key in (pygame.K_ESCAPE, pygame.K_q):
+                key = event.key
+                if key in (pygame.K_ESCAPE, pygame.K_q):
                     running = False
-                elif event.key == pygame.K_1:
+                elif key in (pygame.K_1, pygame.K_KP1):
                     forced = "FIST"
-                elif event.key == pygame.K_2:
+                    notice = "强制特效：握拳漩涡"
+                elif key in (pygame.K_2, pygame.K_KP2):
                     forced = "PALM"
-                elif event.key == pygame.K_3:
+                    notice = "强制特效：能量光环"
+                elif key in (pygame.K_3, pygame.K_KP3):
                     forced = "POINT"
-                elif event.key == pygame.K_4:
+                    notice = "强制特效：指尖光束"
+                elif key in (pygame.K_4, pygame.K_KP4):
                     forced = None
                     seq.start()
-                elif event.key == pygame.K_x:
+                    notice = "圣诞树开始：比 3 → 2 → 1 → 握拳"
+                elif key == pygame.K_x:
                     seq.skip(width, height)
-                elif event.key == pygame.K_0:
+                    notice = "演出推进一步"
+                elif key in (pygame.K_0, pygame.K_KP0):
                     forced = None
                     seq.cancel()
-                elif event.key == pygame.K_d:
+                    notice = "已取消强制 / 演出"
+                elif key == pygame.K_d:
                     show_skeleton = not show_skeleton
-                elif event.key == pygame.K_h:
+                    notice = "骨架：开" if show_skeleton else "骨架：关"
+                elif key == pygame.K_h:
                     hud.show = not hud.show
-                elif event.key == pygame.K_c:
-                    if camera is not None:
+                    notice = "面板：开" if hud.show else "面板：关"
+                elif key == pygame.K_c:
+                    if camera is None:
+                        notice = "演示模式没有摄像头，去掉 --demo 再试"
+                    else:
                         if not available:
                             available = CameraSource.list_available(5, str(cfg.get("camera.backend", "auto")))
-                        if available:
+                        if not available:
+                            notice = "没枚举到摄像头"
+                        else:
                             try:
                                 pos = (available.index(camera.index) + 1) % len(available)
                             except ValueError:
@@ -220,17 +284,28 @@ def main() -> int:
                                 cached_hands = []
                                 last_frame = None
                                 print(f"[camera] 已切到 {camera.label}")
-                elif event.key == pygame.K_s:
+                                notice = f"已切到 {camera.label}"
+                            else:
+                                notice = f"切换 {nxt} 号失败"
+                elif key == pygame.K_s:
                     shots = ROOT / "outputs"
                     shots.mkdir(exist_ok=True)
                     path = shots / f"shot_{time.strftime('%H%M%S')}.png"
                     pygame.image.save(screen, str(path))
                     print(f"[shot] {path}")
-                elif event.key == pygame.K_f:
+                    notice = f"已截图 {path.name}"
+                elif key == pygame.K_f:
                     args.fullscreen = not args.fullscreen
                     flags = pygame.FULLSCREEN if args.fullscreen else 0
                     screen = pygame.display.set_mode((width, height), flags)
                     renderer.screen = screen
+                    _focus_window()
+                    notice = "全屏" if args.fullscreen else "窗口模式"
+                else:
+                    print(f"[keys] 未绑定的键：{pygame.key.name(key)}")
+        if notice:
+            hud.flash(notice)
+            print(f"[keys] {notice}")
 
         # ---- 取帧 ----
         if use_demo:
@@ -254,11 +329,18 @@ def main() -> int:
         tracks = tracker.update(hands, (width, height), dt)
 
         if forced:
-            for track in tracks:
-                if track.gesture != forced:
-                    track.prev_gesture = track.gesture
-                    track.gesture = forced
-                    track.entered = True
+            if tracks:
+                for track in tracks:
+                    if track.gesture != forced:
+                        track.prev_gesture = track.gesture
+                        track.gesture = forced
+                        track.entered = True
+            else:
+                # 画面里没检测到手时也要有反馈，否则按 1/2/3 看起来就像按键坏了
+                virtual = _virtual_track(forced, width, height, t)
+                virtual.entered = forced != last_forced_seen
+                tracks = [virtual]
+        last_forced_seen = forced
 
         # 演出期间压住普通手势特效，否则光环/漩涡会和圣诞树叠在一起
         if seq.active:
