@@ -68,6 +68,7 @@ class HandTracker:
         self.grace = float(cfg.get("vision.lost_grace", 0.45))
         self.angle_extended = float(cfg.get("gesture.angle_extended", 148.0))
         self.thumb_min_ratio = float(cfg.get("gesture.thumb_min_ratio", 1.45))
+        self.thumb_open = float(cfg.get("gesture.thumb_open", 0.95))
         self.hold = int(cfg.get("gesture.hold_frames", 4))
         self.tracks: list[HandTrack] = []
         self._next_id = 1
