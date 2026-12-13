@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""HUD：FPS / 当前手势 / 粒子数 / 操作提示。中文字体优先用微软雅黑。"""
+"""HUD：FPS / 数字 / 当前手势 / 粒子数 / 操作提示。中文字体优先用微软雅黑。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -33,13 +33,14 @@ def _load_font(size: int, bold: bool = False) -> pygame.font.Font:
 class Hud:
     def __init__(self, cfg):
         self.show = bool(cfg.get("debug.show_hud", True))
-        self.font = _load_font(19)
-        self.small = _load_font(15)
-        self.tiny = _load_font(13)
-        self.big = _load_font(30, bold=True)
-        self._panel = pygame.Surface((380, 182), pygame.SRCALPHA)
-        self._panel.fill((6, 12, 20, 150))
-        pygame.draw.rect(self._panel, (70, 130, 170, 90), self._panel.get_rect(), 1, border_radius=8)
+        self.font = _load_font(17)
+        self.small = _load_font(13)
+        self.tiny = _load_font(12)
+        self.big = _load_font(26, bold=True)
+        # HUD 放在摄像头那一侧，舞台留给动画：236 宽足够，不会压到居中的数字
+        self._panel = pygame.Surface((236, 196), pygame.SRCALPHA)
+        self._panel.fill((6, 12, 20, 120))
+        pygame.draw.rect(self._panel, (70, 130, 170, 70), self._panel.get_rect(), 1, border_radius=8)
         self._surfaces: list[tuple[pygame.Surface, tuple[int, int]]] = []
         self._stamp = -1.0
         self._origin = (20, 18)
@@ -85,7 +86,7 @@ class Hud:
         for surf, pos in self._surfaces:
             screen.blit(surf, pos)
 
-        # 底部提示拆两行、压小字号：分屏后舞台只有半屏宽，一行放不下
+        # 底部提示拆两行、压小字号：分屏后靠一侧放，一行放不下
         hint = str(info.get("hint") or "")
         hint2 = str(info.get("hint2") or "")
         base_y = screen.get_height() - 12
@@ -107,8 +108,11 @@ class Hud:
         forced = info.get("forced")
 
         color_fps = (120, 255, 200) if fps >= 50 else (255, 200, 90) if fps >= 30 else (255, 110, 110)
+        digit = str(info.get("digit") or "-")
+        digit_cn = {"-": "未识别", "0": "0 (握拳)"}.get(digit, digit)
         lines = [
             (f"FPS {fps:5.1f}", self.font, color_fps),
+            (f"数字 {digit_cn}", self.big if digit not in ("-",) else self.font, (255, 246, 200)),
             (f"手势 {cn}" + ("  (强制)" if forced else ""), self.font, (215, 240, 255)),
             (f"粒子 {particles}", self.small, (150, 190, 225)),
             (f"识别 {backend}", self.small, (150, 190, 225)),
