@@ -214,7 +214,9 @@ def main() -> int:
             print(f"[camera] 使用 {camera.label}（按 C 切换下一个）")
 
     if use_demo:
-        demo = DemoDriver(width, height)
+        # 合成手必须按"舞台"尺寸生成：分屏后 tracker 用 stage 坐标反算像素，
+        # 拿窗口尺寸生成会被横向压扁，拇指张开度失真，比 3 会被认成 2
+        demo = DemoDriver(int(stage_w), int(stage_h))
     else:
         detector = build_detector(cfg, args.backend)
         print(f"[vision] 后端：{detector.name}")
@@ -401,10 +403,10 @@ def main() -> int:
         # ---- 圣诞树演出：手势 3/2/1 → 数字 3/2/1，握拳 → 长树 ----
         main_gesture = tracks[0].gesture if tracks else GESTURE_NONE
         if tracks:
-            feed_digit = digit_of(tracks[0].geo, main_gesture == GESTURE_FIST)
+            feed_digit = digit_of(tracks[0].geo, main_gesture == GESTURE_FIST, tracker.thumb_open)
         else:
             feed_digit = ""
-        feed_fist = main_gesture == GESTURE_FIST
+        feed_fist = main_gesture == GESTURE_FIST or feed_digit == "0"
         if manual_ttl > 0.0:
             manual_ttl -= dt
             if manual_digit:
@@ -427,22 +429,23 @@ def main() -> int:
             "fps": clock.get_fps(),
             "gesture": main_gesture,
             "gesture_cn": GESTURE_LABEL_CN.get(main_gesture, main_gesture),
+            "digit": feed_digit,
             "particles": renderer.particle_count,
             "backend": "demo" if use_demo else detector.name,
             "forced": forced,
             "camera": "-" if camera is None else camera.label,
             "christmas": seq.hint() or ("按 4 重开" if not classic else "按 4 开始"),
             "stage_w": stage_w,
-            "hint": (
+            "hint": "" if seq.showing_tree else (
                 "1 握拳  2 张手  3 指向  4 圣诞树  0 自动  D 骨骼  H 面板  S 截图  F 全屏  ESC 退出"
                 if classic else
                 "比 3 → 2 → 1 → 握拳 出圣诞树"
             ),
             "hint2": (
-                "" if classic else
+                "" if (classic or seq.showing_tree) else
                 "1/2/3 喂数字  空格 握拳   4 重开   X 推进"
             ),
-        }, origin=(renderer.stage_rect.left + 16, 16))
+        }, origin=(renderer.cam_rect.left + 16, 16))
         pygame.display.flip()
 
         if writer is not None:
