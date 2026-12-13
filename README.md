@@ -1,226 +1,158 @@
 # 手势粒子交互 · Gesture Particles
 
-摄像头识别手势，不同手势触发不同粒子特效。Python 桌面端，实时 60 FPS。
+用摄像头识别手势，不同手势触发不同粒子特效。纯 Python 桌面程序，单文件主循环，1280×720 下稳定 60 FPS。
 
-当前版本做三个核心效果，外加一个圣诞树演出：
+无需 GPU 也能跑（MediaPipe 后端）；有 NVIDIA 显卡时用 YOLO pose 后端，关键点更稳。
+除三个基础手势特效外，还内置一个「3-2-1 粒子倒数 → 握拳 → 圣诞树」的完整演出。
 
-| 手势 | 效果 | 说明 |
+| 手势 | 效果 | 视觉 |
 |---|---|---|
-| ✊ 握拳 | **吸积漩涡** | 粒子沿三条旋臂绕掌心旋转并螺旋落入中心，外圈紫、内圈白热 |
-| 🖐 张手 | **能量光环** | 双层金环绕掌旋转 + 放射光线 + 两侧光翼 |
-| ☝️ 指向 | **指尖光束** | 指尖等离子核心 + 定向粒子束 + 拖尾流光 |
-
-### 🎄 圣诞树演出（按 `4`）
-
-比出 **3 → 2 → 1 → 握拳**，屏幕依次用粒子拼出倒数数字，握拳瞬间白光炸开，
-粒子从地面向上汇聚成一棵会自转的圣诞树：锥形树体 + 螺旋彩灯 + 树顶星芒 + 全屏飘雪。
-
-- 数字按伸出四指的根数判定：3 根=`3`、2 根=`2`、1 根（食指）=`1`、全弯=`握拳`
-- 拇指不参与计数，比"3"时拇指张不张都认
-- 每步最多等 4.5 秒，超时自动往下走，不会卡死
-- `X` 手动推进一格（手势认不出来时用），`0` 取消演出
-- `main.py --christmas` 可以启动直接进演出，方便录屏
+| ✊ 握拳 | 吸积漩涡 | 三旋臂绕掌心螺旋落入中心，外圈紫 → 内圈白热 |
+| 🖐 张手 | 能量光环 | 双层金环绕掌旋转 + 放射光线 + 两侧光翼 |
+| ☝️ 指向 | 指尖光束 | 指尖等离子核心 + 定向粒子束 + 拖尾流光 |
+| `3`→`2`→`1`→✊ | 圣诞树演出 | 粒子拼出倒数数字 → 白光炸开 → 自转圣诞树 + 彩灯 + 树顶星 + 飘雪 |
 
 ---
 
-## 一、怎么运行
+## 特性
 
-双击 `run.bat`（摄像头模式），或 `run_demo.bat`（不用摄像头的演示模式）。
+- **双识别后端**：YOLO pose（21 点手部关键点）或 MediaPipe，`auto` 模式自动选可用的那个
+- **纯规则分类**：不依赖分类模型，靠关节夹角 + 手掌尺度判定，调试直观、无额外权重
+- **手势防抖**：多帧投票 + 状态机，阈值边缘不会反复横跳
+- **向量化粒子引擎**：SoA 内存布局，运行时不分配对象，2000+ 粒子不掉帧
+- **持久发光层**：遮罩衰减做拖尾，无需保存历史帧
+- **摄像头自动探测**：枚举设备 × 三种后端，实测选帧率最高的组合，运行中可热切换
+- **圣诞树演出**：纯粒子构成，绕轴 3D 旋转带景深，数值全部随窗口自适应
 
-命令行：
+---
 
-```bat
-cd /d "项目目录"
-"C:\Users\Public\gesture-venv\Scripts\python.exe" main.py
+## 环境要求
+
+- Python **3.10+**（开发环境 3.12）
+- 一个能用的摄像头（演示模式不需要）
+- Windows / macOS / Linux 均可；Windows 下摄像头后端自动择优
+- 可选：NVIDIA GPU + CUDA，用于 YOLO 后端实时推理
+
+---
+
+## 安装
+
+```bash
+git clone https://github.com/qingnianxfd/gesture-particles.git
+cd gesture-particles
+
+python -m venv .venv
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+source .venv/bin/activate
+
+pip install -r requirements.txt
 ```
 
-> 为什么用 `C:\Users\Public\gesture-venv` 而不是项目里的 `.venv`：
-> MediaPipe 的 C++ 层读取模型文件时不支持中文路径，而当前用户目录是中文名（周志鹏），
-> 所以运行环境放在纯英文目录，项目代码仍可放在中文路径下。
+> **中文路径 / 用户名警告**：如果你的项目路径或用户名包含中文，MediaPipe 的 C++ 层可能报
+> `The path does not exist: ...binarypb`。解决办法：把虚拟环境建在纯英文路径（例如
+> `C:\Users\Public\gesture-venv`），代码目录可以不动。
 
-### 快捷键
+可选：想要 GPU 加速的 YOLO 后端，先确认 CUDA 版本再装对应 torch：
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+```
+
+---
+
+## 快速开始
+
+```bash
+python main.py
+```
+
+启动后会自动枚举摄像头，挑第一个能出画面的设备，并在左上角面板显示实际在用的设备与识别后端。
+
+没有摄像头 / 想先看效果：
+
+```bash
+python main.py --demo              # 合成手驱动，不需要摄像头
+python main.py --demo --christmas  # 直接看圣诞树演出
+```
+
+### 模型权重
+
+仓库**不包含**训练好的 `hand_pose.pt`（二进制权重不进 Git）。两种用法：
+
+1. **不准备权重**：`vision.backend: auto` 会自动回退到 MediaPipe，开箱即用（CPU 实时）。
+2. **用 YOLO 后端**：按下文「自己训练权重」跑一遍，或在 `assets/models/` 放入你自己的 21 点手部 pose 权重。
+
+程序会校验 `kpt_shape`：低于 21 点的权重（比如 COCO 人体 17 点）会被拒绝并提示，不会偷偷跑错。
+
+---
+
+## 快捷键
 
 | 键 | 作用 |
 |---|---|
-| `1` / `2` / `3` | 强制切到 握拳 / 张手 / 指向 特效（调参数时不用一直做手势） |
-| `4` | 开始圣诞树演出（比 3-2-1 再握拳） |
-| `X` | 手动推进演出一步 |
-| `0` | 取消强制、取消演出，回到自动识别 |
-| `C` | 切换下一个摄像头（笔记本内置 / 外接 / 虚拟摄像头） |
+| `1` / `2` / `3` | 强制切到 握拳 / 张手 / 指向 特效（调参时不用一直做手势） |
+| `4` | 开始圣诞树演出 |
+| `X` | 手动推进演出一步（手势认不出来时用） |
+| `0` | 取消强制 / 取消演出，回到自动识别 |
+| `C` | 切换到下一个摄像头 |
 | `D` | 显示 / 隐藏手部骨架 |
-| `H` | 显示 / 隐藏左上角面板 |
+| `H` | 显示 / 隐藏信息面板 |
 | `S` | 截图到 `outputs/` |
 | `F` | 全屏 |
 | `ESC` / `Q` | 退出 |
 
-### 命令行参数
-
-```bat
-python main.py --demo                     :: 合成手演示
-python main.py --list-cameras             :: 只列出本机可用摄像头编号，然后退出
-python main.py --camera 1                 :: 指定摄像头
-python main.py --gesture FIST             :: 启动即锁定某个特效
-python main.py --backend mediapipe        :: 强制识别后端
-python main.py --capture outputs\shots --capture-every 60 --duration 10   :: 自动截图
-python main.py --record outputs\demo.mp4  :: 录制 mp4
-python main.py --christmas                :: 启动即进圣诞树演出（录屏用）
-python tools\showcase_christmas.py        :: 离屏跑一遍演出，按关键时刻存图
-```
-
-### 摄像头怎么选
-
-程序启动时会自动枚举 0~3 号设备，挑**第一个能出画面**的用，并在面板上显示实际在用的设备：
-
-```
-[camera] 自动检测到：[0, 1]
-[camera] 使用 #0 · MSMF 28fps（按 C 切换下一个）
-```
-
-- 想固定用某个：`config.yaml` 里 `camera.index: 1`（或 `--camera 1`）
-- 想永远自动挑：`camera.index: auto`（默认）
-- 运行中想换：按 `C`，按编号顺序轮换，切换时粒子会清空重来
-- 先看看有几个设备：`python main.py --list-cameras` 或 `python tools/camera_probe.py`（后者还会量每个设备的真实帧率）
-
-`camera.backend: auto` 会同时试 DirectShow / MediaShow / 默认三种后端，实测挑帧率最高的那个——
-同一台机器上这两个后端能差 3 倍（本机 DSHOW 10 FPS、MSMF 28 FPS），所以别写死。
-
 ---
 
-## 二、识别原理
+## 命令行参数
 
-```
-摄像头帧
-  → 手部 21 关键点（YOLO pose 或 MediaPipe）
-  → 几何分析：手指关节夹角、掌心尺度、朝向
-  → 规则分类：握拳 / 张手 / 指向
-  → 多帧投票防抖
-  → 手势状态机（进入 / 保持 / 退出）
-  → 粒子事件 + 锚点坐标
-  → 粒子引擎与合成
-```
-
-关键点顺序与 MediaPipe 手部拓扑一致：
-
-```
-0 手腕
-1-4   拇指（CMC, MCP, IP, TIP）
-5-8   食指（MCP, PIP, DIP, TIP）
-9-12  中指
-13-16 无名指
-17-20 小指
-```
-
-**手指伸直判定**：`∠(MCP-PIP-TIP) > 148°` 且 指尖离手腕比 PIP 更远。
-**手势规则**（命中优先级从高到低）：
-
-- `POINT`：只有食指伸直
-- `PALM`：四指全伸（拇指另算）
-- `FIST`：四指全弯
-- 其余为 `NONE`，不触发特效
-
-**防抖**：最近 4 帧里至少 3 帧同意才切换，避免阈值边缘反复横跳。
-
----
-
-## 三、关于 YOLO
-
-`vision/detector.py` 里有两个后端，接口一致：
-
-- `YoloHandPoseDetector`：ultralytics YOLO，读 21 点手部 pose 权重
-- `MediaPipeHandDetector`：开箱即用，CPU 实时
-
-**权重已经本地训练好了**：`assets/models/hand_pose.pt`（21 点，`kpt_shape: [21, 3]`）。
-在 ultralytics [hand-keypoints 数据集](https://docs.ultralytics.com/zh/datasets/pose/hand-keypoints/)
-（18776 训练 / 7992 验证）上从 `yolo11n-pose.pt` 迁移训练，20 轮、8000 张子集、RTX 5070 Ti 上 27 分钟：
-
-| 指标 | Box | Pose |
-|---|---|---|
-| mAP50 | 0.986 | **0.760** |
-| mAP50-95 | 0.858 | 0.556 |
-| 单帧推理 | — | 18.6 ms（FP32）/ 45.9 FPS 端到端（FP16） |
-
-`vision.backend: auto` 会自动优先用 YOLO，`--backend mediapipe` 可强制切回。
-低于 21 点的权重（比如官方 `yolo11n-pose.pt` 的 COCO 人体 17 点）会被拒绝并提示，不会崩。
-
-重训 / 加训（权重、数据集都在本机，不用再下载）：
-
-```bat
-:: 全量 18776 张、50 轮（更准，约 2 小时）
-"C:\Users\Public\gesture-venv\Scripts\python.exe" tools\train_hand_pose.py ^
-  --data C:\Users\Public\gesture-datasets\hand-keypoints\data.yaml ^
-  --epochs 50 --batch 24 --workers 8 --name hand_pose_full
-
-:: 用现有权重续训
-"C:\Users\Public\gesture-venv\Scripts\python.exe" tools\train_hand_pose.py ^
-  --data C:\Users\Public\gesture-datasets\hand-keypoints\data_subset.yaml ^
-  --epochs 10 --batch 24 --workers 8 --name hand_pose_sub --resume
-```
-
-训练输出在 `C:\Users\Public\gesture-runs\<name>`（英文路径，避免 OpenCV 写图中文字符失败），
-脚本结束会自动把 `best.pt` 复制成 `assets/models/hand_pose.pt`。
-
-验证权重：`python tools\verify_hand_pose.py --n 3`，会在 `C:\Users\Public\gesture-runs\verify\` 画好 21 点骨架。
-
-> 注意：训练一定关 AMP（`--amp` 不开）。ultralytics 的 AMP 自检会去 GitHub 下 coco8 小数据集，
-> 网络不通时会永久卡在 "running Automatic Mixed Precision (AMP) checks"。
-
-> 装 ultralytics 时如果杀软报警（`Trojan/Python.ShellLoader` 之类），基本都是 pip 引导代码的启发式误报，
-> 详见下面「常见问题」。
-
----
-
-## 四、目录结构
-
-```
-gesture-particles/
-├── main.py                 主循环：采集 → 识别 → 手势 → 粒子 → 渲染
-├── config.yaml             所有可调参数
-├── run.bat / run_demo.bat  启动脚本
-├── core/
-│   ├── camera.py           摄像头采集、镜像、缩放；演示模式背景
-│   └── config.py           配置加载与点号取值
-├── vision/
-│   ├── detector.py         YOLO / MediaPipe 两个识别后端
-│   ├── gesture.py          几何分析 + 规则分类 + 投票防抖
-│   ├── tracker.py          手部追踪、平滑、丢手处理
-│   └── synthetic.py        合成手（演示 + 自检用）
-├── particles/
-│   ├── effects.py          三套粒子效果 + 冲击波 + 底光
-│   ├── christmas.py        3-2-1 倒数 + 圣诞树演出
-│   ├── bigdigit.py         字符点阵采样（数字粒子化）
-│   └── palette.py          配色表与发光精灵
-├── render/
-│   ├── renderer.py         发光层合成、骨架、光环
-│   └── hud.py              FPS / 手势 / 粒子数面板
-├── tools/
-│   ├── selftest.py         合成手验证分类器
-│   ├── camera_check.py     摄像头与识别链路自检
-│   ├── camera_probe.py     逐个设备测分辨率与真实帧率
-│   ├── eval_gesture_accuracy.py  端到端手势一致率评估
-│   ├── train_hand_pose.py  YOLO 手部关键点训练
-│   ├── verify_hand_pose.py 权重可视化验证
-│   ├── showcase_christmas.py     离屏跑演出并存图
-│   ├── debug_digit.py      数字点阵采样检查
-│   ├── bench_render.py     渲染基准
-│   └── profile_run.py      性能热点分析
-└── assets/models/          模型权重放这里（不上传仓库）
+```bash
+python main.py --demo                        # 合成手演示
+python main.py --list-cameras                # 列出可用摄像头编号后退出
+python main.py --camera 1                    # 指定摄像头
+python main.py --backend mediapipe           # 强制识别后端：auto / yolo / mediapipe
+python main.py --gesture FIST                # 启动即锁定某个特效
+python main.py --christmas                   # 启动即进圣诞树演出
+python main.py --capture outputs/shots --capture-every 60 --duration 10   # 自动截图
+python main.py --record outputs/demo.mp4     # 录制视频
 ```
 
 ---
 
-## 五、常用调参
+## 圣诞树演出
 
-改 `config.yaml`，重启生效。
+按 `4` 开始，按提示依次比手势：
+
+1. 比 **3** 根手指 → 粒子飞入拼出数字 `3`
+2. 比 **2** 根 → `2`
+3. 比 **1** 根（食指）→ `1`
+4. **握拳** → 白光炸开、冲击环扩散，粒子从地面向上长出圣诞树
+
+- 数字按**伸出四指的根数**判定：3 根=`3`、2 根=`2`、1 根=`1`、全弯=`握拳`；拇指不参与计数
+- 每步最多等 **4.5 秒**，超时自动往下走，不会卡死
+- `X` 手动推进，`0` 取消
+- 树停留时长在 `config.yaml` 的 `christmas.duration` 调（默认 12 秒）
+
+---
+
+## 配置
+
+所有可调参数集中在 `config.yaml`，改完重启生效。
 
 ```yaml
 camera:
+  index: auto        # auto / 0 / 1 / 2
+  backend: auto      # auto / dshow / msmf
   dim: 0.32          # 摄像头亮度，越低粒子越突出
-  mirror: true       # 镜像
 
 vision:
-  imgsz: 384         # 推理尺寸，要和训练时一致
-  smooth_pose: 0.25  # 整手位移平滑，小=跟手紧
-  smooth_shape: 0.62 # 手指形状平滑，大=稳定
+  backend: auto      # auto / yolo / mediapipe
+  imgsz: 384         # 推理尺寸，需与训练一致
+  conf: 0.35
+  detect_every: 2    # 隔帧识别，靠追踪器插值补帧
+  smooth_pose: 0.25  # 整手位移平滑（小=跟手紧）
+  smooth_shape: 0.62 # 手指形状平滑（大=稳定）
   lost_grace: 0.45   # 丢手后粒子收尾时间
 
 gesture:
@@ -229,73 +161,203 @@ gesture:
   thumb_min_ratio: 1.45
 
 fx:
-  scale: 1.0         # 粒子整体大小
-  quality: 1.0       # 粒子密度，卡就降到 0.6
-  trail: 0.13        # 拖尾长度，大=拖尾短
+  scale: 1.0         # 粒子大小
+  quality: 1.0       # 粒子密度，卡顿就降到 0.6
+  trail: 0.13        # 拖尾长度（大=拖尾短）
 
 christmas:
   duration: 12.0     # 圣诞树停留时长（秒）
 ```
 
-单个效果的数量/颜色/速度在 `particles/effects.py` 各效果类的 `__init__` 里：
-
-- `VortexEffect.rate` 生成速率、`omega` 旋臂强度、`infall` 向心速度
-- `AuraEffect.ring_rate / ray_rate / wing_rate` 三层结构的密度
-- `BeamEffect.trail_rate / beam_rate / ion_rate`
-- `ChristmasTreeFX.ignite()` 里的 `n_body / n_light / n_snow` 控制树体、彩灯、雪花数量
+单个效果的密度 / 颜色 / 速度在 `particles/effects.py` 对应效果类的 `__init__` 里；
+圣诞树的树体、彩灯、雪花数量在 `particles/christmas.py` 的 `ChristmasTreeFX.ignite()` 里。
 
 ---
 
-## 六、常见问题
+## 识别原理
 
-**1. 杀软报 `Trojan/Python.ShellLoader`**
+```
+摄像头帧
+  → 21 点手部关键点（YOLO pose / MediaPipe）
+  → 几何分析：关节夹角、掌心尺度、手掌朝向
+  → 规则分类：握拳 / 张手 / 指向
+  → 多帧投票防抖
+  → 手势状态机（进入 / 保持 / 退出）
+  → 粒子事件 + 锚点坐标
+  → 粒子引擎与渲染合成
+```
 
-这是 pip 执行时生成的 `.pyc` 字节码缓存被启发式命中的典型误报，项目本身没有可执行文件、
-没有下载器、没有网络回连。判断依据：报毒路径在 `...\pyc-cache\...\Lib\site-...` 下，
-触发进程命令行是 `python.exe -m pip install ...`。把这个目录加白名单即可。
-本项目运行时不会触发——只有装包时才会。
+关键点顺序与 MediaPipe 手部拓扑一致：
 
-**2. MediaPipe 报 `The path does not exist: ...binarypb`**
+```
+0      手腕
+1-4    拇指（CMC, MCP, IP, TIP）
+5-8    食指（MCP, PIP, DIP, TIP）
+9-12   中指
+13-16  无名指
+17-20  小指
+```
 
-文件名存在但打不开，是中文路径导致 C++ 层读不到。用英文路径的解释器运行，
-或者把整个 `.venv` 复制到纯英文目录。
+**手指伸直判定**：`∠(MCP-PIP-TIP) > 148°`，且指尖比 PIP 离手腕更远。
 
-**3. 摄像头打不开 / 开错**
+**手势规则**（优先级从高到低）：
 
-被其他程序占用（微信、腾讯会议、浏览器）。关掉后重试，按 `C` 换一个，或 `--list-cameras` 看有哪些设备。
-程序默认会自动挑第一个能用的；如果挑到的是虚拟摄像头（OBS、会议软件），按 `C` 轮换到真摄像头。
+- `POINT`：只有食指伸直
+- `PALM`：四指全伸（拇指另算）
+- `FIST`：四指全弯
+- 其余为 `NONE`，不触发特效
 
-**4. 画面卡**
-
-先把 `fx.quality` 降到 0.6；还卡就关掉 `debug.show_skeleton`、把窗口调到 1280×720 以下。
-
-**5. 手势识别不灵**
-
-- 先看画面是不是全黑：镜头被遮挡（防窥挡板）或环境太暗，摄像头帧平均亮度只有个位数时
-  MediaPipe 什么都看不到。开灯 / 打开挡板再看面板第 2 行有没有 `手势` 变化。
-- 光线不足：掌心朝向镜头，别逆光
-- 离镜头太近：手要完整进画面，掌心约占画面 1/5
-- 手指并太拢：张手时把五指分开
-- 误触多：`hold_frames` 调到 6，`angle_extended` 调到 155
-
----
-
-## 七、性能
-
-1280×720、约 2000 粒子，本机实测 104–142 FPS（纯渲染），接上真摄像头后端到端 45–60 FPS。
-
-关键优化：
-
-- 拖尾衰减从「整屏 `BLEND_RGB_SUB`」改成「黑色半透明遮罩叠加」，6.1 ms → 0.9 ms
-- 粒子精灵查表（320 项 LUT），去掉每个粒子的字典查找与边界裁剪
-- 粒子用 SoA numpy 数组更新，运行时不分配对象
-- HUD 文本 5 Hz 刷新，不再每帧渲染 5 次字体
-- 摄像头后端自动实测择优（DSHOW 10 FPS → MSMF 28 FPS，端到端 9.7 → 40 FPS）
-- `vision.detect_every: 2` 隔帧识别，识别耗时减半，靠追踪器插值补中间帧
+**防抖**：最近 4 帧里至少 3 帧同意才切换手势。
 
 ---
 
-## 八、模型权重说明
+## 自己训练权重
 
-本仓库**不包含训练好的权重**（`*.pt` / `*.onnx` / `*.engine` 已在 `.gitignore` 中排除）。
-需要 `assets/models/hand_pose.pt` 或有其他技术问题，请邮件联系：**wanttosee@qq.com**
+数据集：[ultralytics hand-keypoints](https://docs.ultralytics.com/zh/datasets/pose/hand-keypoints/)（18776 训练 / 7992 验证，每只手 21 点）。
+
+```bash
+# 1. 装 ultralytics
+pip install ultralytics
+
+# 2. 下载数据集（传 hand-keypoints.yaml 时 ultralytics 会自动下载）
+# 3. 训练
+python tools/train_hand_pose.py --model yolo11s-pose.pt --data hand-keypoints.yaml --epochs 26 --batch 32 --workers 6 --imgsz 384 --pose 20 --close-mosaic 6 --project runs --name hand_pose_v5
+```
+
+训完脚本会自动把 `best.pt` 复制到 `assets/models/hand_pose.pt` 并打印 `kpt_shape`。
+
+### 两个必须知道的坑
+
+**1. `flip_idx` 必须按 MediaPipe 拓扑写**
+
+```yaml
+flip_idx: [0, 1, 2, 3, 4, 17, 18, 19, 20, 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8]
+```
+
+水平翻转（`fliplr`，默认 0.5 概率）是 pose 训练标配增强。`flip_idx` 写错时，
+翻转后的样本关键点会错位，模型学到“指尖偏短”的错误形状：训练集 mAP 看着还行，
+实际手势判定大面积出错。
+
+**2. 训练关闭 AMP**
+
+`--amp` 不要开。ultralytics 的 AMP 自检会去 GitHub 下 coco8 小数据集，网络不通时会永久卡在
+`running Automatic Mixed Precision (AMP) checks`。脚本默认已关。
+
+### 评估端到端准不准
+
+关键点 mAP 高不代表手势判得准，所以仓库带了一个“用预测关键点再算一次手势”的脚本：
+
+```bash
+python tools/eval_gesture_accuracy.py --weights assets/models/hand_pose.pt --split val --n 2000 --imgsz 384
+```
+
+它会打印：检出率、手势判定一致率、指尖误差（相对手掌尺度归一）、主要混淆类型。
+
+---
+
+## 目录结构
+
+```
+gesture-particles/
+├── main.py                 主循环：采集 → 识别 → 手势 → 粒子 → 渲染
+├── config.yaml             全部可调参数
+├── run.bat / run_demo.bat  Windows 启动脚本
+├── requirements.txt
+├── core/
+│   ├── camera.py           摄像头枚举、后端择优、镜像与缩放
+│   └── config.py           配置加载（点号路径取值）
+├── vision/
+│   ├── detector.py         YOLO / MediaPipe 双后端
+│   ├── gesture.py          几何分析、规则分类、投票防抖
+│   ├── tracker.py          手部追踪、位置/形状分离平滑
+│   └── synthetic.py        合成手（演示与自检）
+├── particles/
+│   ├── effects.py          三套粒子效果 + 冲击波 + 底光
+│   ├── christmas.py        3-2-1 倒数 + 圣诞树演出
+│   ├── bigdigit.py         字符点阵采样
+│   └── palette.py          配色表与发光精灵
+├── render/
+│   ├── renderer.py         发光层合成、骨架、光环
+│   └── hud.py              信息面板
+├── tools/
+│   ├── train_hand_pose.py       训练手部 pose 权重
+│   ├── eval_gesture_accuracy.py 端到端手势一致率评估
+│   ├── verify_hand_pose.py      权重可视化验证
+│   ├── camera_check.py          摄像头与识别链路自检
+│   ├── camera_probe.py          逐设备测真实帧率
+│   ├── showcase_christmas.py    离屏跑演出并存图
+│   ├── debug_digit.py           数字点阵采样检查
+│   ├── selftest.py              合成手验证分类器
+│   ├── bench_fade.py / bench_render.py  渲染基准
+│   └── profile_run.py           性能热点分析
+└── assets/models/          权重放这里（不入库）
+```
+
+---
+
+## 性能
+
+1280×720、约 2000 粒子，实测 104–142 FPS（纯渲染）；接真摄像头后端到端 45–60 FPS。
+
+关键优化点，改代码时别改回去：
+
+- 拖尾衰减用「黑色半透明遮罩叠加」而非整屏 `BLEND_RGB_SUB`：6.1 ms → 0.9 ms
+- 粒子精灵查表（LUT），免掉逐粒子的字典查找与边界裁剪
+- 粒子用 SoA numpy 数组更新，热路径不分配对象
+- HUD 文本 5 Hz 刷新，不每帧渲染字体
+- 摄像头后端实测择优（同一台机器 DSHOW 与 MSMF 可差 3 倍）
+- `detect_every: 2` 隔帧识别，中间帧由追踪器补
+
+---
+
+## 常见问题
+
+**杀软报 `Trojan/Python.ShellLoader`**
+
+pip 安装时生成的 `.pyc` 字节码缓存被启发式命中的误报，本项目没有可执行文件、没有下载器、没有网络回连。
+判断依据：报毒路径在 `...\pyc-cache\...\Lib\site-...`，触发进程是 `python.exe -m pip install ...`。加白名单即可。
+
+**MediaPipe 报 `The path does not exist: ...binarypb`**
+
+中文路径问题，把虚拟环境（或整个项目）放到纯英文路径。
+
+**摄像头打不开 / 开错**
+
+多半被其他程序占用（微信、会议软件、浏览器）。关掉后重试，按 `C` 轮换，或 `--list-cameras` 看设备列表。
+如果挑到了虚拟摄像头（OBS 等），按 `C` 切到真摄像头。
+
+**画面卡**
+
+先把 `fx.quality` 降到 0.6；还卡就关骨架显示、把窗口降到 1280×720 以下。
+
+**手势识别不灵**
+
+- 先确认画面不是全黑：镜头挡板未开、环境太暗时，什么都识别不到
+- 掌心朝镜头，别逆光；手要完整进画面，掌心约占画面 1/5
+- 张手时五指分开，别并太拢
+- 误触多：`hold_frames` 调 6，`angle_extended` 调 155
+
+---
+
+## 贡献
+
+Issue 和 PR 都欢迎。提 PR 前建议先跑一遍：
+
+```bash
+python tools/selftest.py     # 规则分类器自检
+python main.py --demo        # 主循环能跑
+```
+
+涉及识别逻辑的改动，请同时说明对 `eval_gesture_accuracy.py` 结果的影响。
+
+---
+
+## 许可
+
+MIT License，可自由用于个人与商业项目，保留版权声明即可。
+
+## 致谢
+
+- [Ultralytics YOLO](https://github.com/ultralytics/ultralytics) —— pose 训练与推理
+- [MediaPipe](https://github.com/google-ai-edge/mediapipe) —— 手部关键点
+- [pygame](https://www.pygame.org/) / [OpenCV](https://opencv.org/) / [NumPy](https://numpy.org/)
