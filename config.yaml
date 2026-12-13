@@ -22,7 +22,7 @@ vision:
   backend: auto       # auto / yolo / mediapipe
   model: assets/models/hand_pose.pt   # YOLO 21点手部关键点权重
   device: auto        # auto / cuda:0 / cpu
-  imgsz: 320          # 要和训练分辨率一致；数据集原图 224，320 已够，速度也快
+  imgsz: 384          # 必须和训练分辨率一致；v5 用 384 训的，改成 320 会掉点
   conf: 0.35
   max_hands: 2
   detect_every: 2     # 每 N 帧跑一次识别，1=每帧（越大约省 CPU，2 基本看不出延迟）

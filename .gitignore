@@ -15,6 +15,7 @@ datasets/
 # 运行产物
 outputs/
 *.log
+eval_*.txt
 
 # 编辑器
 .idea/
