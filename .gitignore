@@ -1,0 +1,21 @@
+# 虚拟环境与缓存
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# 模型权重（需要请联系 wanttosee@qq.com）
+*.pt
+*.onnx
+*.engine
+
+# 数据集
+datasets/
+
+# 运行产物
+outputs/
+*.log
+
+# 编辑器
+.idea/
+.vscode/

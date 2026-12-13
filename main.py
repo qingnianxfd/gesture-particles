@@ -1,0 +1,334 @@
+# -*- coding: utf-8 -*-
+"""手势粒子交互 · 入口
+
+运行：
+    python main.py                 # 摄像头实时
+    python main.py --demo          # 无摄像头演示
+    python main.py --gesture FIST  # 强制某个特效，方便调参
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from pathlib import Path
+
+import pygame
+
+os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")  # 探测摄像头时会刷一堆无害的 WARN/ERROR
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core.camera import CameraSource, DemoSource       # noqa: E402
+from core.config import load_config                     # noqa: E402
+from particles.christmas import TreeSequence             # noqa: E402
+from particles.effects import EffectsRig                # noqa: E402
+from render.hud import Hud                              # noqa: E402
+from render.renderer import Renderer                    # noqa: E402
+from vision.detector import build_detector              # noqa: E402
+from vision.gesture import (GESTURE_FIST, GESTURE_LABEL_CN, GESTURE_NONE,  # noqa: E402
+                            digit_of)
+from vision.synthetic import DemoDriver                 # noqa: E402
+from vision.tracker import HandTracker                  # noqa: E402
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="手势识别 + 粒子特效")
+    parser.add_argument("--config", default=str(ROOT / "config.yaml"))
+    parser.add_argument("--demo", action="store_true", help="合成手演示，不用摄像头")
+    parser.add_argument("--no-camera", action="store_true", help="同 --demo")
+    parser.add_argument("--camera", type=int, default=None, help="摄像头编号")
+    parser.add_argument("--list-cameras", action="store_true", help="列出可用摄像头后退出")
+    parser.add_argument("--backend", choices=["auto", "yolo", "mediapipe"], default=None)
+    parser.add_argument("--fullscreen", action="store_true")
+    parser.add_argument("--gesture", choices=["FIST", "PALM", "POINT"], default=None,
+                        help="强制某个手势特效，方便单独调参数")
+    parser.add_argument("--capture", default=None, help="截图目录")
+    parser.add_argument("--capture-every", type=int, default=60)
+    parser.add_argument("--duration", type=float, default=0.0, help="运行秒数，0 为一直运行")
+    parser.add_argument("--record", default=None, help="录制 mp4 路径")
+    parser.add_argument("--fps", type=int, default=None, help="目标帧率（默认读配置）")
+    parser.add_argument("--hide-skeleton", action="store_true")
+    parser.add_argument("--christmas", action="store_true",
+                        help="启动即进入 3-2-1 圣诞树演出（录屏/展示用）")
+    return parser.parse_args()
+
+
+def main() -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+    args = parse_args()
+    cfg = load_config(args.config)
+
+    width = int(cfg.get("window.width", 1280))
+    height = int(cfg.get("window.height", 720))
+    fps = int(args.fps or cfg.get("window.fps", 60))
+    title = str(cfg.get("window.title", "Gesture Particles"))
+
+    os.environ.setdefault("SDL_VIDEO_CENTERED", "1")
+    pygame.init()
+    pygame.display.set_caption(title)
+    flags = pygame.FULLSCREEN if args.fullscreen else 0
+    screen = pygame.display.set_mode((width, height), flags)
+
+    renderer = Renderer(screen, cfg)
+    hud = Hud(cfg)
+    tracker = HandTracker(cfg)
+    rig = EffectsRig(cfg)
+    seq = TreeSequence(cfg)
+
+    use_demo = args.demo or args.no_camera
+    camera: CameraSource | None = None
+    demo = None
+    detector = None
+    available: list[int] = []
+
+    if args.list_cameras:
+        available = CameraSource.list_available(5, str(cfg.get("camera.backend", "auto")))
+        print(f"[camera] 可用摄像头编号：{available}" if available else "[camera] 没找到可用摄像头")
+        pygame.quit()
+        return 0
+
+    if not use_demo:
+        backend = str(cfg.get("camera.backend", "auto"))
+        cfg_index = cfg.get("camera.index", "auto")
+        auto_pick = str(cfg_index).lower() == "auto"
+
+        # 启动时就把设备列表枚举好：否则第一次按 C 要现场探测 6×3 个组合，
+        # 主循环会被卡十几秒，看起来就是"按什么都没反应"
+        available = CameraSource.list_available(3, backend)
+        if available:
+            print(f"[camera] 检测到摄像头：{available}")
+        else:
+            print("[camera] 没枚举到设备，尝试 0 号")
+
+        if args.camera is not None:
+            index = args.camera
+        elif auto_pick:
+            index = available[0] if available else 0
+        else:
+            index = int(cfg_index)
+
+        camera = CameraSource(
+            index=index,
+            width=int(cfg.get("camera.width", width)),
+            height=int(cfg.get("camera.height", height)),
+            mirror=bool(cfg.get("camera.mirror", True)),
+            backend=backend,
+        )
+        if not camera.open() and auto_pick is False:
+            # 指定编号不可用：再枚举一次，自动换到第一个能用的
+            available = CameraSource.list_available(3, backend)
+            if available:
+                camera = CameraSource(
+                    index=available[0],
+                    width=int(cfg.get("camera.width", width)),
+                    height=int(cfg.get("camera.height", height)),
+                    mirror=bool(cfg.get("camera.mirror", True)),
+                    backend=backend,
+                )
+                camera.open()
+        if camera.cap is None:
+            print("[camera] 没打开摄像头，自动切到演示模式（--demo 可手动进入）")
+            camera = None
+            use_demo = True
+        else:
+            print(f"[camera] 使用 {camera.label}（按 C 切换下一个）")
+
+    if use_demo:
+        demo = DemoDriver(width, height)
+    else:
+        detector = build_detector(cfg, args.backend)
+        print(f"[vision] 后端：{detector.name}")
+
+    show_skeleton = bool(cfg.get("debug.show_skeleton", True)) and not args.hide_skeleton
+    forced = args.gesture
+
+    capture_dir = Path(args.capture) if args.capture else None
+    if capture_dir:
+        capture_dir.mkdir(parents=True, exist_ok=True)
+
+    writer = None
+    if args.record:
+        import cv2
+        record_path = Path(args.record)
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        writer = cv2.VideoWriter(str(record_path), fourcc, fps, (width, height))
+        print(f"[record] 录制到 {record_path}")
+
+    clock = pygame.time.Clock()
+    running = True
+    t = 0.0
+    frame_count = 0
+    start_time = time.perf_counter()
+    last_frame = None
+    cached_hands: list = []
+    detect_every = max(1, int(cfg.get("vision.detect_every", 1)))
+
+    print("[keys] 1/2/3 强制手势  4 圣诞树  X 推进一格  0 取消  D 骨骼  H 面板  S 截图  F 全屏  ESC 退出")
+    if args.christmas:
+        seq.start()
+
+    while running:
+        dt = clock.tick(fps) / 1000.0
+        dt = min(max(dt, 1e-4), 0.05)
+        t += dt
+        frame_count += 1
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            elif event.type == pygame.KEYDOWN:
+                if event.key in (pygame.K_ESCAPE, pygame.K_q):
+                    running = False
+                elif event.key == pygame.K_1:
+                    forced = "FIST"
+                elif event.key == pygame.K_2:
+                    forced = "PALM"
+                elif event.key == pygame.K_3:
+                    forced = "POINT"
+                elif event.key == pygame.K_4:
+                    forced = None
+                    seq.start()
+                elif event.key == pygame.K_x:
+                    seq.skip(width, height)
+                elif event.key == pygame.K_0:
+                    forced = None
+                    seq.cancel()
+                elif event.key == pygame.K_d:
+                    show_skeleton = not show_skeleton
+                elif event.key == pygame.K_h:
+                    hud.show = not hud.show
+                elif event.key == pygame.K_c:
+                    if camera is not None:
+                        if not available:
+                            available = CameraSource.list_available(5, str(cfg.get("camera.backend", "auto")))
+                        if available:
+                            try:
+                                pos = (available.index(camera.index) + 1) % len(available)
+                            except ValueError:
+                                pos = 0
+                            nxt = available[pos]
+                            if camera.open(nxt):
+                                cached_hands = []
+                                last_frame = None
+                                print(f"[camera] 已切到 {camera.label}")
+                elif event.key == pygame.K_s:
+                    shots = ROOT / "outputs"
+                    shots.mkdir(exist_ok=True)
+                    path = shots / f"shot_{time.strftime('%H%M%S')}.png"
+                    pygame.image.save(screen, str(path))
+                    print(f"[shot] {path}")
+                elif event.key == pygame.K_f:
+                    args.fullscreen = not args.fullscreen
+                    flags = pygame.FULLSCREEN if args.fullscreen else 0
+                    screen = pygame.display.set_mode((width, height), flags)
+                    renderer.screen = screen
+
+        # ---- 取帧 ----
+        if use_demo:
+            frame = demo_src_frame(renderer, cfg, width, height)
+        else:
+            frame = camera.read()
+            if frame is None:
+                frame = last_frame
+        if frame is None:
+            frame = _blank_frame(width, height)
+        last_frame = frame
+
+        # ---- 识别 ----
+        if use_demo:
+            hands = demo.update(dt)
+        else:
+            if frame_count % detect_every == 0:
+                cached_hands = detector.detect(frame)
+            hands = cached_hands
+
+        tracks = tracker.update(hands, (width, height), dt)
+
+        if forced:
+            for track in tracks:
+                if track.gesture != forced:
+                    track.prev_gesture = track.gesture
+                    track.gesture = forced
+                    track.entered = True
+
+        # 演出期间压住普通手势特效，否则光环/漩涡会和圣诞树叠在一起
+        if seq.active:
+            rig.update([], dt, t)
+        else:
+            rig.update(tracks, dt, t)
+
+        # ---- 圣诞树演出 ----
+        main_gesture = tracks[0].gesture if tracks else GESTURE_NONE
+        if tracks:
+            main_digit = digit_of(tracks[0].geo, main_gesture == GESTURE_FIST)
+        else:
+            main_digit = ""
+        seq.update(dt, main_digit, main_gesture == GESTURE_FIST, width, height)
+
+        # ---- 渲染 ----
+        renderer.draw_camera(frame)
+        renderer.draw_particles(rig, seq.effects())
+        renderer.draw_rings(rig, seq.overlays(), seq.waves)
+        renderer.compose_glow()
+        if show_skeleton and not seq.active:
+            renderer.draw_skeleton(tracks)
+
+        hud.draw(screen, {
+            "fps": clock.get_fps(),
+            "gesture": main_gesture,
+            "gesture_cn": GESTURE_LABEL_CN.get(main_gesture, main_gesture),
+            "particles": renderer.particle_count,
+            "backend": "demo" if use_demo else detector.name,
+            "forced": forced,
+            "camera": "-" if camera is None else camera.label,
+            "christmas": seq.hint() or "按 4 开始",
+        })
+        pygame.display.flip()
+
+        if writer is not None:
+            import cv2
+            import numpy as np
+            arr = pygame.surfarray.array3d(screen)
+            arr = np.transpose(arr, (1, 0, 2))[:, :, ::-1]
+            writer.write(np.ascontiguousarray(arr))
+
+        if capture_dir and frame_count % max(1, args.capture_every) == 0:
+            pygame.image.save(screen, str(capture_dir / f"frame_{frame_count:05d}.png"))
+
+        if args.duration > 0 and (time.perf_counter() - start_time) >= args.duration:
+            running = False
+
+    if writer is not None:
+        writer.release()
+    if camera is not None:
+        camera.release()
+    if detector is not None:
+        detector.close()
+    elapsed = max(1e-6, time.perf_counter() - start_time)
+    print(f"[perf] 共 {frame_count} 帧 / {elapsed:.1f}s = {frame_count / elapsed:.1f} FPS")
+    pygame.quit()
+    return 0
+
+
+def demo_src_frame(renderer: Renderer, cfg, width: int, height: int):
+    if not hasattr(demo_src_frame, "_src"):
+        demo_src_frame._src = DemoSource(width, height)
+    return demo_src_frame._src.read()
+
+
+def _blank_frame(width: int, height: int):
+    import numpy as np
+    return np.zeros((height, width, 3), dtype=np.uint8)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

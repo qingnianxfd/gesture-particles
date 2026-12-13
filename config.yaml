@@ -1,0 +1,49 @@
+# ============================================================
+#  手势粒子交互 · 配置文件
+#  改完直接重启程序生效，不需要改代码
+# ============================================================
+
+window:
+  width: 1280
+  height: 720
+  fps: 60
+  vsync: true
+  title: "手势粒子 · Gesture Particles"
+
+camera:
+  index: auto         # auto=自动挑第一个可用摄像头；也可写死 0 / 1，运行时按 C 切换
+  width: 1280
+  height: 720
+  mirror: true        # 镜像，符合照镜子的直觉
+  dim: 0.32           # 摄像头画面亮度(0~1)，越低粒子越突出
+  backend: auto       # auto / dshow / msmf
+
+vision:
+  backend: auto       # auto / yolo / mediapipe
+  model: assets/models/hand_pose.pt   # YOLO 21点手部关键点权重
+  device: auto        # auto / cuda:0 / cpu
+  imgsz: 320          # 要和训练分辨率一致；数据集原图 224，320 已够，速度也快
+  conf: 0.35
+  max_hands: 2
+  detect_every: 2     # 每 N 帧跑一次识别，1=每帧（越大约省 CPU，2 基本看不出延迟）
+  smooth: 0.55        # 关键点平滑系数，越大越稳但越"肉"（旧版统一平滑，保留兼容）
+  smooth_pose: 0.25   # 整手位移平滑：越小跟手越紧
+  smooth_shape: 0.62  # 手指形状平滑：越大越稳，不跟着抖
+  lost_grace: 0.45    # 丢手后保留多久(秒)，避免粒子突然消失
+
+gesture:
+  hold_frames: 4          # 手势投票帧数，越大越不容易误触
+  angle_extended: 148.0   # 手指伸直判定：指节夹角大于该值
+  thumb_min_ratio: 1.45   # 拇指张开判定：拇指尖到小指根距离 / 掌心半径
+
+fx:
+  scale: 1.0          # 粒子整体尺寸倍率
+  quality: 1.0        # 粒子密度倍率，卡的话调到 0.6
+  trail: 0.13         # 拖尾衰减(0~0.5)，越大拖尾越短
+
+christmas:
+  duration: 12.0      # 圣诞树展示时长(秒)，到时自动收起
+
+debug:
+  show_skeleton: true
+  show_hud: true

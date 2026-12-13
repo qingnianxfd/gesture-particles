@@ -1,0 +1,10 @@
+numpy==1.26.4
+opencv-python==4.10.0.84
+pygame>=2.5
+PyYAML>=6.0
+mediapipe==0.10.21
+
+# --- 可选：切到 YOLO 后端时再装 ---
+# ultralytics>=8.3
+# torch          （建议 CUDA 版：pip install --index-url https://download.pytorch.org/whl/cu128 torch torchvision）
+# torchvision
