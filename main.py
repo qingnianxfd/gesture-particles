@@ -104,6 +104,27 @@ def _virtual_track(gesture: str, width: int, height: int, t: float) -> HandTrack
     )
 
 
+def _crop_to_aspect(frame: np.ndarray, aspect: float) -> np.ndarray:
+    """把画面居中裁成指定宽高比。
+
+    摄像头窗口是竖长条，直接缩会把画面压扁、骨骼也会跟着歪；
+    先裁成同样的比例再缩放，画面里手的位置和舞台上的骨骼才对得上。
+    """
+    h, w = frame.shape[:2]
+    if w <= 0 or h <= 0 or aspect <= 0:
+        return frame
+    cur = w / h
+    if abs(cur - aspect) < 0.002:
+        return frame
+    if cur > aspect:                       # 画面太宽：裁左右
+        nw = int(round(h * aspect))
+        x0 = max(0, (w - nw) // 2)
+        return frame[:, x0:x0 + nw]
+    nh = int(round(w / aspect))            # 画面太高：裁上下
+    y0 = max(0, (h - nh) // 2)
+    return frame[y0:y0 + nh, :]
+
+
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -127,6 +148,8 @@ def main() -> int:
     pygame.event.pump()
 
     renderer = Renderer(screen, cfg)
+    stage_w, stage_h = renderer.stage_size()
+    camera_aspect = renderer.camera_aspect()
     hud = Hud(cfg)
     tracker = HandTracker(cfg)
     rig = EffectsRig(cfg)
@@ -232,6 +255,8 @@ def main() -> int:
         print("[keys] 比 3/2/1/握拳 走演出；也可 1/2/3 喂数字、空格 喂握拳、4 重开、X 推进、0 重置")
     if args.christmas or (not classic and bool(cfg.get("christmas.autostart", True))):
         seq.start()
+    if renderer.split:
+        print(f"[layout] 分屏：摄像头 {renderer.cam_rect.size} / 舞台 {stage_w}x{stage_h}")
 
     while running:
         dt = clock.tick(fps) / 1000.0
@@ -277,7 +302,7 @@ def main() -> int:
                     seq.start()
                     notice = "圣诞树开始：比 3 → 2 → 1 → 握拳"
                 elif key == pygame.K_x:
-                    seq.skip(width, height)
+                    seq.skip(stage_w, stage_h)
                     notice = "演出推进一步"
                 elif key in (pygame.K_0, pygame.K_KP0):
                     forced = None
@@ -339,6 +364,8 @@ def main() -> int:
                 frame = last_frame
         if frame is None:
             frame = _blank_frame(width, height)
+        # 先裁成摄像头窗口的比例，再拿去识别，保证骨骼和画面里的手重叠
+        frame = _crop_to_aspect(frame, camera_aspect)
         last_frame = frame
 
         # ---- 识别 ----
@@ -349,7 +376,7 @@ def main() -> int:
                 cached_hands = detector.detect(frame)
             hands = cached_hands
 
-        tracks = tracker.update(hands, (width, height), dt)
+        tracks = tracker.update(hands, (stage_w, stage_h), dt)
 
         if forced and classic:
             if tracks:
@@ -360,7 +387,7 @@ def main() -> int:
                         track.entered = True
             else:
                 # 画面里没检测到手时也要有反馈，否则按 1/2/3 看起来就像按键坏了
-                virtual = _virtual_track(forced, width, height, t)
+                virtual = _virtual_track(forced, stage_w, stage_h, t)
                 virtual.entered = forced != last_forced_seen
                 tracks = [virtual]
         last_forced_seen = forced
@@ -386,7 +413,7 @@ def main() -> int:
                 feed_fist = True
             if manual_ttl <= 0.0:
                 manual_digit, manual_fist = "", False
-        seq.update(dt, feed_digit, feed_fist, width, height)
+        seq.update(dt, feed_digit, feed_fist, stage_w, stage_h)
 
         # ---- 渲染 ----
         renderer.draw_camera(frame)
@@ -405,12 +432,17 @@ def main() -> int:
             "forced": forced,
             "camera": "-" if camera is None else camera.label,
             "christmas": seq.hint() or ("按 4 重开" if not classic else "按 4 开始"),
+            "stage_w": stage_w,
             "hint": (
                 "1 握拳  2 张手  3 指向  4 圣诞树  0 自动  D 骨骼  H 面板  S 截图  F 全屏  ESC 退出"
                 if classic else
-                "比 3 → 2 → 1 → 握拳 出圣诞树   |   1/2/3 喂数字  空格 握拳   4 重开   X 推进   0 重置"
+                "比 3 → 2 → 1 → 握拳 出圣诞树"
             ),
-        })
+            "hint2": (
+                "" if classic else
+                "1/2/3 喂数字  空格 握拳   4 重开   X 推进"
+            ),
+        }, origin=(renderer.stage_rect.left + 16, 16))
         pygame.display.flip()
 
         if writer is not None:
