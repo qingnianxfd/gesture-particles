@@ -46,6 +46,7 @@ DEFAULTS: dict[str, Any] = {
         "hold_frames": 4,
         "angle_extended": 148.0,
         "thumb_min_ratio": 1.45,
+        "thumb_open": 0.95,
     },
     "fx": {
         "classic": False,   # 是否启用经典三特效（漩涡/光环/光束）；默认只留圣诞树

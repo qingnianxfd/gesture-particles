@@ -40,6 +40,7 @@ gesture:
   hold_frames: 4          # 手势投票帧数，越大越不容易误触
   angle_extended: 148.0   # 手指伸直判定：指节夹角大于该值
   thumb_min_ratio: 1.45   # 拇指张开判定：拇指尖到小指根距离 / 掌心半径
+  thumb_open: 0.95        # 比 3 的拇指判定：拇指尖到食指根距离 / 掌心半径，越大越难触发"拇指+食指+中指=3"
 
 fx:
   classic: false      # 经典三特效（漩涡/光环/光束）总开关；false = 只留圣诞树
