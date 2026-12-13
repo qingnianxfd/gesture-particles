@@ -35,12 +35,14 @@ class Hud:
         self.show = bool(cfg.get("debug.show_hud", True))
         self.font = _load_font(19)
         self.small = _load_font(15)
+        self.tiny = _load_font(13)
         self.big = _load_font(30, bold=True)
         self._panel = pygame.Surface((380, 182), pygame.SRCALPHA)
         self._panel.fill((6, 12, 20, 150))
         pygame.draw.rect(self._panel, (70, 130, 170, 90), self._panel.get_rect(), 1, border_radius=8)
         self._surfaces: list[tuple[pygame.Surface, tuple[int, int]]] = []
         self._stamp = -1.0
+        self._origin = (20, 18)
         self._flash_text = ""
         self._flash_until = 0.0
 
@@ -68,31 +70,35 @@ class Hud:
         screen.blit(box, (x, y))
         screen.blit(surf, (x + pad, y + pad // 2))
 
-    def draw(self, screen: pygame.Surface, info: dict) -> None:
+    def draw(self, screen: pygame.Surface, info: dict, origin: tuple[int, int] | None = None) -> None:
         now = pygame.time.get_ticks() / 1000.0
+        ox, oy = origin if origin else (20, 18)
         self._draw_flash(screen, now)
         if not self.show:
             return
-        if now - self._stamp > 0.2:
+        if now - self._stamp > 0.2 or (ox, oy) != self._origin:
             self._stamp = now
-            self._surfaces = self._build(info)
+            self._origin = (ox, oy)
+            self._surfaces = self._build(info, ox, oy)
 
-        x, y = 20, 18
-        screen.blit(self._panel, (x, y))
+        screen.blit(self._panel, (ox, oy))
         for surf, pos in self._surfaces:
             screen.blit(surf, pos)
 
-        hint = info.get("hint") or "1 握拳  2 张手  3 指向  4 圣诞树  0 自动  D 骨骼  H 面板  S 截图  F 全屏  ESC 退出"
-        hint_surf = self.small.render(hint, True, (130, 165, 195))
-        base_y = screen.get_height() - hint_surf.get_height() - 14
-        screen.blit(hint_surf, (20, base_y))
+        # 底部提示拆两行、压小字号：分屏后舞台只有半屏宽，一行放不下
+        hint = str(info.get("hint") or "")
+        hint2 = str(info.get("hint2") or "")
+        base_y = screen.get_height() - 12
+        if hint2:
+            s2 = self.tiny.render(hint2, True, (115, 148, 178))
+            screen.blit(s2, (ox, base_y - s2.get_height()))
+            base_y -= s2.get_height() + 2
+        if hint:
+            s1 = self.tiny.render(hint, True, (140, 175, 205))
+            screen.blit(s1, (ox, base_y - s1.get_height()))
 
-        tip = "按键没反应？先点一下这个窗口，让它拿到键盘焦点"
-        tip_surf = self.small.render(tip, True, (255, 205, 145))
-        screen.blit(tip_surf, (20, base_y - tip_surf.get_height() - 5))
-
-    def _build(self, info: dict) -> list[tuple[pygame.Surface, tuple[int, int]]]:
-        x, y, pad = 20, 18, 12
+    def _build(self, info: dict, ox: int = 20, oy: int = 18) -> list[tuple[pygame.Surface, tuple[int, int]]]:
+        x, y, pad = ox, oy, 12
         fps = info.get("fps", 0.0)
         gesture = info.get("gesture", "NONE")
         cn = GESTURE_LABEL_CN.get(gesture, gesture)
