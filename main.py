@@ -197,6 +197,7 @@ def main() -> int:
         print(f"[vision] 后端：{detector.name}")
 
     show_skeleton = bool(cfg.get("debug.show_skeleton", True)) and not args.hide_skeleton
+    classic = bool(cfg.get("fx.classic", False))   # 经典三特效总开关；关掉就只剩圣诞树
     forced = args.gesture
 
     capture_dir = Path(args.capture) if args.capture else None
@@ -220,10 +221,16 @@ def main() -> int:
     last_frame = None
     cached_hands: list = []
     last_forced_seen: str | None = None
+    manual_digit = ""       # 键盘手动喂给演出的数字，手势识别不出来时用
+    manual_fist = False
+    manual_ttl = 0.0
     detect_every = max(1, int(cfg.get("vision.detect_every", 1)))
 
-    print("[keys] 1/2/3 强制手势  4 圣诞树  X 推进一格  0 取消  D 骨骼  H 面板  S 截图  F 全屏  ESC 退出")
-    if args.christmas:
+    if classic:
+        print("[keys] 1/2/3 强制手势  4 圣诞树  X 推进一格  0 取消  D 骨骼  H 面板  S 截图  F 全屏  ESC 退出")
+    else:
+        print("[keys] 比 3/2/1/握拳 走演出；也可 1/2/3 喂数字、空格 喂握拳、4 重开、X 推进、0 重置")
+    if args.christmas or (not classic and bool(cfg.get("christmas.autostart", True))):
         seq.start()
 
     while running:
@@ -241,14 +248,30 @@ def main() -> int:
                 if key in (pygame.K_ESCAPE, pygame.K_q):
                     running = False
                 elif key in (pygame.K_1, pygame.K_KP1):
-                    forced = "FIST"
-                    notice = "强制特效：握拳漩涡"
+                    if classic:
+                        forced = "FIST"
+                        notice = "强制特效：握拳漩涡"
+                    else:
+                        manual_digit, manual_fist, manual_ttl = "1", False, 1.0
+                        notice = "喂给演出：数字 1"
                 elif key in (pygame.K_2, pygame.K_KP2):
-                    forced = "PALM"
-                    notice = "强制特效：能量光环"
+                    if classic:
+                        forced = "PALM"
+                        notice = "强制特效：能量光环"
+                    else:
+                        manual_digit, manual_fist, manual_ttl = "2", False, 1.0
+                        notice = "喂给演出：数字 2"
                 elif key in (pygame.K_3, pygame.K_KP3):
-                    forced = "POINT"
-                    notice = "强制特效：指尖光束"
+                    if classic:
+                        forced = "POINT"
+                        notice = "强制特效：指尖光束"
+                    else:
+                        manual_digit, manual_fist, manual_ttl = "3", False, 1.0
+                        notice = "喂给演出：数字 3"
+                elif key == pygame.K_SPACE:
+                    if not classic:
+                        manual_digit, manual_fist, manual_ttl = "", True, 1.0
+                        notice = "喂给演出：握拳"
                 elif key in (pygame.K_4, pygame.K_KP4):
                     forced = None
                     seq.start()
@@ -328,7 +351,7 @@ def main() -> int:
 
         tracks = tracker.update(hands, (width, height), dt)
 
-        if forced:
+        if forced and classic:
             if tracks:
                 for track in tracks:
                     if track.gesture != forced:
@@ -342,19 +365,28 @@ def main() -> int:
                 tracks = [virtual]
         last_forced_seen = forced
 
-        # 演出期间压住普通手势特效，否则光环/漩涡会和圣诞树叠在一起
-        if seq.active:
-            rig.update([], dt, t)
-        else:
+        # 经典特效关掉后，普通手势不再驱动粒子；演出期间也压住，免得和圣诞树叠在一起
+        if classic and not seq.active:
             rig.update(tracks, dt, t)
+        else:
+            rig.update([], dt, t)
 
-        # ---- 圣诞树演出 ----
+        # ---- 圣诞树演出：手势 3/2/1 → 数字 3/2/1，握拳 → 长树 ----
         main_gesture = tracks[0].gesture if tracks else GESTURE_NONE
         if tracks:
-            main_digit = digit_of(tracks[0].geo, main_gesture == GESTURE_FIST)
+            feed_digit = digit_of(tracks[0].geo, main_gesture == GESTURE_FIST)
         else:
-            main_digit = ""
-        seq.update(dt, main_digit, main_gesture == GESTURE_FIST, width, height)
+            feed_digit = ""
+        feed_fist = main_gesture == GESTURE_FIST
+        if manual_ttl > 0.0:
+            manual_ttl -= dt
+            if manual_digit:
+                feed_digit, feed_fist = manual_digit, False
+            elif manual_fist:
+                feed_fist = True
+            if manual_ttl <= 0.0:
+                manual_digit, manual_fist = "", False
+        seq.update(dt, feed_digit, feed_fist, width, height)
 
         # ---- 渲染 ----
         renderer.draw_camera(frame)
@@ -372,7 +404,12 @@ def main() -> int:
             "backend": "demo" if use_demo else detector.name,
             "forced": forced,
             "camera": "-" if camera is None else camera.label,
-            "christmas": seq.hint() or "按 4 开始",
+            "christmas": seq.hint() or ("按 4 重开" if not classic else "按 4 开始"),
+            "hint": (
+                "1 握拳  2 张手  3 指向  4 圣诞树  0 自动  D 骨骼  H 面板  S 截图  F 全屏  ESC 退出"
+                if classic else
+                "比 3 → 2 → 1 → 握拳 出圣诞树   |   1/2/3 喂数字  空格 握拳   4 重开   X 推进   0 重置"
+            ),
         })
         pygame.display.flip()
 
