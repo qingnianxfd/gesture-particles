@@ -37,12 +37,14 @@ gesture:
   thumb_min_ratio: 1.45   # 拇指张开判定：拇指尖到小指根距离 / 掌心半径
 
 fx:
+  classic: false      # 经典三特效（漩涡/光环/光束）总开关；false = 只留圣诞树
   scale: 1.0          # 粒子整体尺寸倍率
   quality: 1.0        # 粒子密度倍率，卡的话调到 0.6
   trail: 0.13         # 拖尾衰减(0~0.5)，越大拖尾越短
 
 christmas:
   duration: 12.0      # 圣诞树展示时长(秒)，到时自动收起
+  autostart: true     # 启动即进入 3-2-1 倒数，等第一个手势
 
 debug:
   show_skeleton: true

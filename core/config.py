@@ -28,7 +28,7 @@ DEFAULTS: dict[str, Any] = {
         "backend": "auto",
         "model": "assets/models/hand_pose.pt",
         "device": "auto",
-        "imgsz": 320,
+        "imgsz": 384,
         "conf": 0.35,
         "max_hands": 2,
         "detect_every": 2,
@@ -43,12 +43,14 @@ DEFAULTS: dict[str, Any] = {
         "thumb_min_ratio": 1.45,
     },
     "fx": {
+        "classic": False,   # 是否启用经典三特效（漩涡/光环/光束）；默认只留圣诞树
         "scale": 1.0,
         "quality": 1.0,
         "trail": 0.13,
     },
     "christmas": {
         "duration": 12.0,
+        "autostart": True,  # 启动即进入 3-2-1 倒数，等第一个手势
     },
     "debug": {
         "show_skeleton": True,
